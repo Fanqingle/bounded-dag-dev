@@ -96,12 +96,24 @@ def create_app(scheduler: Scheduler | None = None) -> FastAPI:
             content={
                 "plan": {
                     "steps": [
-                        {"id": "a", "tool": "search", "args": {"q": "demo"}},
-                        {"id": "b", "tool": "summarize", "args": {"n": 2}, "depends_on": ["a"]},
+                        {"id": "s1", "tool": "search", "args": {"q": "A"}},
+                        {"id": "s2", "tool": "search", "args": {"q": "B"}},
+                        {"id": "s3", "tool": "search", "args": {"q": "C"}, "required": False},
+                        {
+                            "id": "sum",
+                            "tool": "summarize",
+                            "depends_on": ["s1", "s2", "s3"],
+                            "deps_policy": "any",
+                        },
+                        {"id": "img", "tool": "generate_image", "depends_on": ["sum"]},
                     ]
                 },
                 "n": 2,
-                "tools": {"search": {"latency_ms": 120}},
+                "tools": {
+                    "search": {"latency_ms": 400, "failure_rate": 0.0},
+                    "summarize": {"latency_ms": 300, "failure_rate": 0.0},
+                    "generate_image": {"latency_ms": 900, "failure_rate": 0.0},
+                },
                 "time_scale": 1.0,
             }
         )
