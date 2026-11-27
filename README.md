@@ -32,6 +32,8 @@ python run.py   # 自动安装前端依赖并构建，同时提供 API 与静态
 pytest -q       # 运行确定性测试
 ```
 
+`requirements.txt` 给出兼容范围；需要与提交时完全一致的依赖版本时，改用 `pip install -r requirements.lock`。锁文件由干净虚拟环境 `pip freeze` 生成，并在该环境中复跑过全部测试。
+
 ## 验证
 
 `pytest -q` 应输出 15 passed。启动 `python run.py` 后，前端静态页面由 `http://127.0.0.1:8000/` 提供；API 基础信息由 `http://127.0.0.1:8000/api/example` 提供；SSE 事件流由 `http://127.0.0.1:8000/api/runs/{id}/events` 提供，并支持 `Last-Event-ID` 重放。
