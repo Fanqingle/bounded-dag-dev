@@ -50,7 +50,7 @@ pytest -q       # 运行确定性测试
 
 `required` 决定运行终态：全部步骤 `SUCCEEDED` 时为 `SUCCEEDED`；必需步骤 `FAILED` 或 `SKIPPED` 时为 `FAILED`；只有非必需步骤 `FAILED` 或 `SKIPPED` 时为 `PARTIAL`；收到取消请求时为 `CANCELLED`。依赖不满足时，本步置为 `SKIPPED`，并沿全部后代传播。
 
-以示例规划回答「3 个 search 失败 1 个，summarize 还执行吗」：`sum` 的 `deps_policy` 是 `any`，依赖 `s1`、`s2`、`s3`；若其中只有一个 search 失败，另外两个仍为 `SUCCEEDED`，因此 `summarize` 会执行。若三个 search 全部失败，`sum` 才会被置为 `SKIPPED` 并传播到 `img`。若把策略改为 `all`，任意一个 search 失败都会让 `summarize` 跳过。
+以示例规划为例：`sum` 的 `deps_policy` 是 `any`，依赖 `s1`、`s2`、`s3`。三个检索步骤中只有一个失败时，另外两个仍为 `SUCCEEDED`，`sum` 因此照常执行；三个全部失败，`sum` 才会被置为 `SKIPPED` 并传播到 `img`。若把策略改为 `all`，任意一个检索失败都会让 `sum` 跳过。
 
 ## AI 工具与假设
 
