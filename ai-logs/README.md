@@ -10,7 +10,7 @@ Trace 另含 `message`、`reasoning`、`file-history-snapshot`、`session-meta`�
 
 会话原始 JSONL 由 WorkBuddy 会话目录逐字节复制为 `ai-logs/workbuddy/session-228a896c-5b0b-46d1-9fcd-868cc0456d8b.jsonl`。唯一修改是将实际凭据字面量替换为 `[REDACTED]`，包括 `Bearer` 令牌、MCP 上下文令牌、执行器上下文令牌、VLM 上下文令牌与环境变量中的令牌值；说明文字与字段名保持原样。`.gitattributes` 对该文件关闭文本转换，避免 Windows 克隆时出现 CRLF 字节漂移。
 
-提交 14 时的归档副本：600 行、2,594,944 字节、sha256 `77e0095d0c90d01781be6077b9d99794bc24612094324a94b2beda527e5ae58e`。会话仍在写入，收尾处另做一次快照提交并同步这些数字。
+提交 16 的归档副本：642 行、2,746,532 字节、sha256 `8fc28643e4029785c707079c742ff7d8c4c56b3daddfd88be82c53b9ecfd3d21`。提交 14 时的首份快照为 600 行、2,594,944 字节、sha256 `77e0095d0c90d01781be6077b9d99794bc24612094324a94b2beda527e5ae58e`；收尾提交把会话追加内容同步进归档。
 
 ## 提交映射
 
