@@ -17,7 +17,12 @@ def test_concurrency_bound(n: int) -> None:
         clock = FakeClock()
         request = RunRequest.model_validate(
             {
-                "plan": {"steps": [{"id": f"s{i}", "tool": "search"} for i in range(n * 4)]},
+                "plan": {
+                    "steps": [
+                        {"id": f"s{i}", "tool": "search", "args": {"q": f"s{i}"}}
+                        for i in range(n * 4)
+                    ]
+                },
                 "n": n,
                 "tools": {"search": {"latency_ms": 0}},
             }
@@ -31,7 +36,12 @@ def test_concurrency_bound(n: int) -> None:
         barrier = BarrierClock(parties=n)
         brequest = RunRequest.model_validate(
             {
-                "plan": {"steps": [{"id": f"b{i}", "tool": "search"} for i in range(n * 4)]},
+                "plan": {
+                    "steps": [
+                        {"id": f"b{i}", "tool": "search", "args": {"q": f"b{i}"}}
+                        for i in range(n * 4)
+                    ]
+                },
                 "n": n,
                 "tools": {"search": {"latency_ms": 10}},
             }
@@ -127,7 +137,12 @@ def test_cancel_stops_new_starts() -> None:
         clock = GatedClock()
         request = RunRequest.model_validate(
             {
-                "plan": {"steps": [{"id": f"s{i}", "tool": "search"} for i in range(4)]},
+                "plan": {
+                    "steps": [
+                        {"id": f"s{i}", "tool": "search", "args": {"q": f"s{i}"}}
+                        for i in range(4)
+                    ]
+                },
                 "n": 2,
                 "tools": {"search": {"latency_ms": 100}},
             }
@@ -296,5 +311,40 @@ def test_partial_text() -> None:
         assert snapshot["status"] == "PARTIAL"
         assert snapshot["final_text"] == "部分完成，q=abc"
         assert "，" in snapshot["final_text"]
+
+    asyncio.run(scenario())
+
+
+def test_run_scoped_cache() -> None:
+    async def scenario() -> None:
+        clock = FakeClock()
+        request = RunRequest.model_validate(
+            {
+                "plan": {
+                    "steps": [
+                        {"id": "a", "tool": "search", "args": {"q": "same"}},
+                        {"id": "b", "tool": "search", "args": {"q": "same"}},
+                    ]
+                },
+                "n": 2,
+                "tools": {"search": {"latency_ms": 0}},
+            }
+        )
+        scheduler = Scheduler(clock, StubRng([0.9]))
+        snapshot = await scheduler.run(request, "cache")
+        assert snapshot["status"] == "SUCCEEDED"
+        assert scheduler.last_tools is not None
+        assert scheduler.last_tools.calls["search"] == 1
+        assert scheduler.last_log is not None
+        succeeded = [
+            event for event in scheduler.last_log.all() if event.type == "step_succeeded"
+        ]
+        assert len(succeeded) == 2
+        assert [event.payload.get("cached", False) for event in succeeded].count(True) == 1
+
+        first_runner = scheduler.last_tools
+        await scheduler.run(request, "cache-again")
+        assert scheduler.last_tools is not first_runner
+        assert scheduler.last_tools.calls["search"] == 1
 
     asyncio.run(scenario())

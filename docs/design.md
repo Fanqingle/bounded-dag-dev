@@ -125,3 +125,11 @@
 
 - `cycle_detected`：依赖图中存在环，错误中输出具体路径，`step_id` 取路径首节点。
 不这样会怎样：只报「有环」会让调用方无法定位需要修改的边。
+
+## 7 运行内结果缓存
+
+同一次运行内，`tool` 与 `args` 完全相同的调用只真正执行一次。键为 `(tool, 按 key 排序并压缩空白的 JSON args)`；缓存随 `Scheduler.run()` 结束释放，不跨运行共享。
+命中时步骤仍完整走 `step_started` → `step_succeeded`，只在 `step_succeeded.payload` 追加 `cached: true`，供时间线区分。
+失败不写入缓存：否则同键的后续尝试会瞬时命中同一失败，`max_attempts` 形同虚设。
+命中路径跳过基于 `latency_ms` 的超时判定，因为没有实际耗时。
+不这样会怎样：若跨运行缓存，不同 `ToolConfig` 下的同名调用会互相污染（见 ADR-006）；若缓存失败，重试退化为空转。

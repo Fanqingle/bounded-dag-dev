@@ -6,7 +6,7 @@
 
 ## 目录结构
 
-- `src/`：执行器实现。`models.py` 定义 `StepSpec`、`Plan`、`ToolConfig`、`RunRequest` 与结果快照；`validation.py` 产出结构化校验错误；`events.py` 提供 append-only 事件日志、时钟协议与九类事件；`tools.py` 提供三个模拟工具、随机源与并发探针；`scheduler.py` 实现有并发上限、超时、重试和取消的 DAG 执行器；`api.py` 提供 FastAPI 端点与 SSE 重放。
+- `src/`：执行器实现。`models.py` 定义 `StepSpec`、`Plan`、`ToolConfig`、`RunRequest` 与结果快照；`validation.py` 产出结构化校验错误；`events.py` 提供 append-only 事件日志、时钟协议与九类事件；`tools.py` 提供三个模拟工具、随机源、并发探针与运行内结果缓存；`scheduler.py` 实现有并发上限、超时、重试和取消的 DAG 执行器；`api.py` 提供 FastAPI 端点与 SSE 重放。
 - `tests/`：确定性测试。`conftest.py` 提供注入时钟与脚本化随机源；`test_scheduler.py` 锁定并发上限、重试、失败传播、取消和快照；`test_validation.py` 锁定校验错误码与环路径。
 - `frontend/`：Vite + TypeScript 时间线与调试面板。`index.html` 是页面入口；`src/main.ts` 负责请求、取消与 SSE 接入；`src/timeline.ts` 是纯函数模块，导出 `parseRows` 与 `concurrentSeries`；`package.json` 与 `vite.config.ts` 描述构建。
 - `docs/`：设计说明与决策记录。`design.md` 描述状态机、并发不变式、依赖策略、终态、事件与错误码；`adr/INDEX.md` 索引六条 ADR。
@@ -34,11 +34,13 @@ pytest -q       # 运行确定性测试
 
 ## 验证
 
-`pytest -q` 应输出 14 passed。启动 `python run.py` 后，前端静态页面由 `http://127.0.0.1:8000/` 提供；API 基础信息由 `http://127.0.0.1:8000/api/example` 提供；SSE 事件流由 `http://127.0.0.1:8000/api/runs/{id}/events` 提供，并支持 `Last-Event-ID` 重放。
+`pytest -q` 应输出 15 passed。启动 `python run.py` 后，前端静态页面由 `http://127.0.0.1:8000/` 提供；API 基础信息由 `http://127.0.0.1:8000/api/example` 提供；SSE 事件流由 `http://127.0.0.1:8000/api/runs/{id}/events` 提供，并支持 `Last-Event-ID` 重放。
 
 ## 关键决策
 
 非显然的取舍记录在 `docs/adr/`。每个非显然取舍会在链路上留痕。
+
+运行内结果缓存：同一次运行内，`tool` 与 `args` 相同的调用只执行一次；命中时 `step_succeeded.payload` 带 `cached: true`。失败不缓存，缓存不跨运行，实现见 `src/tools.py` 与 `docs/design.md` 第 7 节。
 
 ## 失败传播规则
 

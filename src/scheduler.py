@@ -57,6 +57,7 @@ class Scheduler:
         self._runs: dict[str, _Run] = {}
         self.last_probe: ConcurrencyProbe | None = None
         self.last_log: EventLog | None = None
+        self.last_tools: ToolRunner | None = None
 
     def cancel(self, run_id: str) -> bool:
         """Signal cancellation for an active run."""
@@ -107,6 +108,7 @@ class Scheduler:
                 children[dependency].append(step.id)
 
         tools = ToolRunner(self.clock, request.tools, self.rng, request.time_scale)
+        self.last_tools = tools
 
         def quorum_k(policy: str) -> int:
             return int(policy.split(":", 1)[1])
@@ -217,16 +219,17 @@ class Scheduler:
                 await asyncio.gather(*pending, return_exceptions=True)
             return watcher in done
 
-        async def run_attempt(step: StepSpec, attempt: int) -> tuple[str, Any]:
+        async def run_attempt(step: StepSpec, attempt: int) -> tuple[str, Any, bool]:
             step_id = step.id
             try:
                 states[step_id] = RUNNING
                 emit("step_started", step_id, attempt, {"tool": step.tool})
-                latency = tools.latency_ms(step.tool)
+                hit = tools.cached(step.tool, step.args)
+                latency = 0.0 if hit else tools.latency_ms(step.tool)
                 budget = float(step.timeout_ms) * float(request.time_scale)
                 if latency > budget:
-                    return "timeout", None
-                tool_task = asyncio.create_task(tools.execute(step.tool, step.args))
+                    return "timeout", None, False
+                tool_task = asyncio.create_task(tools.execute_cached(step.tool, step.args))
                 watcher = asyncio.create_task(cancel.wait())
                 tracked = (tool_task, watcher)
                 try:
@@ -237,10 +240,11 @@ class Scheduler:
                             task.cancel()
                     await asyncio.gather(*tracked, return_exceptions=True)
                 if watcher in done:
-                    return "cancelled", None
+                    return "cancelled", None, False
                 if tool_task.exception() is None:
-                    return "success", tool_task.result()
-                return "failure", str(tool_task.exception())
+                    value, cached_hit = tool_task.result()
+                    return "success", value, cached_hit
+                return "failure", str(tool_task.exception()), False
             finally:
                 probe.release()
 
@@ -267,7 +271,7 @@ class Scheduler:
 
                 attempts[step_id] += 1
                 attempt = attempts[step_id]
-                outcome, value = await run_attempt(step, attempt)
+                outcome, value, cached_hit = await run_attempt(step, attempt)
                 if outcome == "cancelled":
                     mark_cancelled(step_id)
                     pump()
@@ -276,7 +280,10 @@ class Scheduler:
                 if outcome == "success":
                     results[step_id] = value
                     states[step_id] = SUCCEEDED
-                    emit("step_succeeded", step_id, attempt, {"result": value})
+                    payload: dict[str, Any] = {"result": value}
+                    if cached_hit:
+                        payload["cached"] = True
+                    emit("step_succeeded", step_id, attempt, payload)
                     pump()
                     finalize()
                     return
