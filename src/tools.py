@@ -75,9 +75,14 @@ class ToolRunner:
         self._rng = rng
         self._time_scale = time_scale
 
+    def latency_ms(self, tool: str) -> float:
+        """Scaled simulated duration used for numeric timeout checks."""
+        config = self._configs.get(tool, ToolConfig())
+        return float(config.latency_ms) * float(self._time_scale)
+
     async def execute(self, tool: str, args: dict[str, Any]) -> dict[str, Any]:
         config = self._configs.get(tool, ToolConfig())
-        await self._clock.sleep(config.latency_ms * self._time_scale)
+        await self._clock.sleep(float(config.latency_ms) * float(self._time_scale))
         if config.failure_rate > 0.0 and self._rng.random() < config.failure_rate:
             raise ToolFailure("simulated failure")
         if tool == "search":

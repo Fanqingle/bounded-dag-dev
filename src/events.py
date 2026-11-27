@@ -15,6 +15,7 @@ EVENT_TYPES: tuple[str, ...] = (
     "step_succeeded",
     "step_failed",
     "step_skipped",
+    "step_cancelled",
     "run_finished",
 )
 
@@ -22,6 +23,8 @@ EVENT_TYPES: tuple[str, ...] = (
 @runtime_checkable
 class Clock(Protocol):
     """Time source supplied to the executor."""
+
+    def now(self) -> float: ...
 
     def now_ms(self) -> float: ...
 
@@ -31,8 +34,11 @@ class Clock(Protocol):
 class RealClock:
     """Wall-clock implementation used outside tests."""
 
+    def now(self) -> float:
+        return time.monotonic()
+
     def now_ms(self) -> float:
-        return time.monotonic() * 1000.0
+        return self.now() * 1000.0
 
     async def sleep(self, ms: float) -> None:
         if ms > 0:
@@ -82,7 +88,7 @@ class EventLog:
             raise ValueError("unknown event type")
         event = Event(
             seq=len(self._events) + 1,
-            ts=self._clock.now_ms(),
+            ts=int(self._clock.now()),
             type=event_type,
             run_id=self._run_id,
             step_id=step_id,

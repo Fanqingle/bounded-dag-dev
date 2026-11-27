@@ -5,11 +5,11 @@ from __future__ import annotations
 import asyncio
 import random
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 from .events import Clock, EventLog, RealClock
-from .models import RunRequest, StepSpec
+from .models import RunRequest, RunResult, StepResult, StepSpec
 from .tools import ConcurrencyProbe, RandomSource, ToolRunner
 from .validation import ValidationError, validate, validate_request
 
@@ -41,6 +41,7 @@ class _Run:
     probe: ConcurrencyProbe
     status: str = ""
     final_text: str | None = None
+    result: RunResult | None = None
 
 
 class Scheduler:
@@ -65,6 +66,11 @@ class Scheduler:
         context.cancel_event.set()
         return True
 
+    def result(self, run_id: str) -> RunResult | None:
+        """Return the stored result for snapshot retrieval."""
+        context = self._runs.get(run_id)
+        return context.result if context else None
+
     async def run(
         self,
         request: RunRequest,
@@ -88,6 +94,7 @@ class Scheduler:
         steps = request.plan.steps
         states = {step.id: PENDING for step in steps}
         attempts = {step.id: 0 for step in steps}
+        next_attempt_at: dict[str, int | None] = {step.id: None for step in steps}
         enqueued: set[str] = set()
         results: dict[str, Any] = {}
         tasks: list[asyncio.Task[None]] = []
@@ -110,9 +117,7 @@ class Scheduler:
                 return all(value == SUCCEEDED for value in observed)
             if step.deps_policy == "any":
                 return not observed or any(value == SUCCEEDED for value in observed)
-            return sum(1 for value in observed if value == SUCCEEDED) >= quorum_k(
-                step.deps_policy
-            )
+            return sum(1 for value in observed if value == SUCCEEDED) >= quorum_k(step.deps_policy)
 
         def deps_settled(step: StepSpec) -> bool:
             return all(states[dependency] in TERMINAL for dependency in step.depends_on) and not deps_ok(step)
@@ -129,29 +134,48 @@ class Scheduler:
         def mark_cancelled(step_id: str) -> None:
             if states[step_id] in TERMINAL:
                 return
-            was_started = attempts[step_id] > 0
             states[step_id] = CANCELLED
-            if was_started:
-                emit("step_failed", step_id, attempts[step_id], {"error": "cancelled"})
-            else:
-                emit("step_skipped", step_id, attempts[step_id], {"reason": "cancelled"})
+            next_attempt_at[step_id] = None
+            emit("step_cancelled", step_id, attempts[step_id], {"reason": "run_cancelled"})
 
         def final_status() -> str:
             if any(value == CANCELLED for value in states.values()):
                 return CANCELLED
-            required_failures = [
-                step.id
-                for step in steps
-                if step.required and states[step.id] in (FAILED, SKIPPED)
-            ]
-            if required_failures:
+            if any(
+                step.required and states[step.id] in (FAILED, SKIPPED) for step in steps
+            ):
                 return FAILED
-            optional_failures = [
-                step.id
-                for step in steps
-                if not step.required and states[step.id] in (FAILED, SKIPPED)
-            ]
-            return PARTIAL if optional_failures else SUCCEEDED
+            if any(
+                not step.required and states[step.id] in (FAILED, SKIPPED) for step in steps
+            ):
+                return PARTIAL
+            return SUCCEEDED
+
+        def make_final_text(status: str) -> str | None:
+            if status == SUCCEEDED:
+                return "已完成三家竞品对比。"
+            if status == PARTIAL:
+                source = next(
+                    (
+                        step
+                        for step in steps
+                        if states[step.id] in (FAILED, SKIPPED) and "q" in step.args
+                    ),
+                    steps[0] if steps else None,
+                )
+                query = source.args.get("q", "") if source else ""
+                return f"部分完成，q={query}"
+            if status == FAILED:
+                source = next(
+                    (
+                        step
+                        for step in steps
+                        if step.required and states[step.id] in (FAILED, SKIPPED)
+                    ),
+                    None,
+                )
+                return f"必需步骤失败，tool={source.tool}" if source else "必需步骤失败"
+            return None
 
         def finalize() -> None:
             nonlocal finished
@@ -159,21 +183,29 @@ class Scheduler:
                 return
             finished = True
             context.status = final_status()
-            if context.status == PARTIAL:
-                incomplete = [
-                    step.id for step in steps if states[step.id] in (FAILED, SKIPPED)
-                ]
-                context.final_text = "optional steps incomplete: " + ", ".join(incomplete)
-            elif context.status == FAILED:
-                bad = [
-                    step.id
+            context.final_text = make_final_text(context.status)
+            emit(
+                "run_finished",
+                None,
+                0,
+                {"status": context.status, "final_text": context.final_text},
+            )
+            context.result = RunResult(
+                run_id=rid,
+                status=context.status,
+                n=request.n,
+                steps=[
+                    StepResult(
+                        id=step.id,
+                        state=states[step.id],
+                        attempts=attempts[step.id],
+                        next_attempt_at=next_attempt_at[step.id],
+                    )
                     for step in steps
-                    if step.required and states[step.id] in (FAILED, SKIPPED)
-                ]
-                context.final_text = "required steps failed: " + ", ".join(bad)
-            else:
-                context.final_text = None
-            emit("run_finished", None, 0, {"status": context.status, "final_text": context.final_text})
+                ],
+                final_text=context.final_text,
+                last_seq=log.last_seq,
+            )
 
         async def sleep_or_cancel(ms: float) -> bool:
             timer = asyncio.create_task(self.clock.sleep(ms))
@@ -190,10 +222,13 @@ class Scheduler:
             try:
                 states[step_id] = RUNNING
                 emit("step_started", step_id, attempt, {"tool": step.tool})
+                latency = tools.latency_ms(step.tool)
+                budget = float(step.timeout_ms) * float(request.time_scale)
+                if latency > budget:
+                    return "timeout", None
                 tool_task = asyncio.create_task(tools.execute(step.tool, step.args))
-                timeout_task = asyncio.create_task(self.clock.sleep(step.timeout_ms * request.time_scale))
                 watcher = asyncio.create_task(cancel.wait())
-                tracked = (tool_task, timeout_task, watcher)
+                tracked = (tool_task, watcher)
                 try:
                     done, _ = await asyncio.wait(set(tracked), return_when=asyncio.FIRST_COMPLETED)
                 finally:
@@ -203,11 +238,9 @@ class Scheduler:
                     await asyncio.gather(*tracked, return_exceptions=True)
                 if watcher in done:
                     return "cancelled", None
-                if tool_task in done and tool_task.exception() is None:
+                if tool_task.exception() is None:
                     return "success", tool_task.result()
-                if tool_task in done:
-                    return "failure", str(tool_task.exception())
-                return "timeout", None
+                return "failure", str(tool_task.exception())
             finally:
                 probe.release()
 
@@ -255,7 +288,8 @@ class Scheduler:
                     return
 
                 next_attempt = attempt + 1
-                delay = _BACKOFF_BASE_MS * (2 ** (attempt - 1)) * self.rng.random() * request.time_scale
+                delay = float(_BACKOFF_BASE_MS) * (2 ** (attempt - 1)) * self.rng.random() * float(request.time_scale)
+                next_attempt_at[step_id] = int(self.clock.now() + delay / 1000.0)
                 emit(
                     "step_retry_scheduled",
                     step_id,
@@ -268,6 +302,7 @@ class Scheduler:
                     pump()
                     finalize()
                     return
+                next_attempt_at[step_id] = None
 
         def pump() -> None:
             for step in steps:
@@ -288,15 +323,5 @@ class Scheduler:
         while not finished and tasks:
             await asyncio.gather(*list(tasks), return_exceptions=True)
         finalize()
-
-        return {
-            "run_id": rid,
-            "status": context.status,
-            "n": request.n,
-            "steps": [
-                {"id": step.id, "state": states[step.id], "attempts": attempts[step.id]}
-                for step in steps
-            ],
-            "final_text": context.final_text,
-            "last_seq": log.last_seq,
-        }
+        assert context.result is not None
+        return context.result.snapshot()

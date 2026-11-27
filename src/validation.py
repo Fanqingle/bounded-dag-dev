@@ -90,7 +90,7 @@ def validate(plan: Plan) -> list[ValidationError]:
             continue
         if match is None:
             errors.append(
-                ValidationError("invalid_quorum", step.id, {"deps_policy": step.deps_policy})
+                ValidationError("invalid_deps_policy", step.id, {"deps_policy": step.deps_policy})
             )
             continue
         k = int(match.group(1))
@@ -105,7 +105,7 @@ def validate(plan: Plan) -> list[ValidationError]:
 
     path = _cycle_path(steps)
     if path is not None:
-        errors.append(ValidationError("cycle_detected", None, {"path": path}))
+        errors.append(ValidationError("cycle_detected", path[0], {"path": path}))
     return errors
 
 

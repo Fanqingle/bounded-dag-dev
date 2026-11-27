@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -50,3 +51,43 @@ class RunRequest(BaseModel):
     n: int = 2
     tools: dict[str, ToolConfig] = Field(default_factory=dict)
     time_scale: float = 1.0
+
+
+@dataclass(frozen=True)
+class StepResult:
+    """Final state of one step."""
+
+    id: str
+    state: str
+    attempts: int
+    next_attempt_at: int | None
+
+
+@dataclass(frozen=True)
+class RunResult:
+    """Final state of one run."""
+
+    run_id: str
+    status: str
+    n: int
+    steps: list[StepResult]
+    final_text: str | None
+    last_seq: int
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "run_id": self.run_id,
+            "status": self.status,
+            "n": self.n,
+            "steps": [
+                {
+                    "id": step.id,
+                    "state": step.state,
+                    "attempts": step.attempts,
+                    "next_attempt_at": step.next_attempt_at,
+                }
+                for step in self.steps
+            ],
+            "final_text": self.final_text,
+            "last_seq": self.last_seq,
+        }

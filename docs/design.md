@@ -26,6 +26,9 @@
 终态 `SUCCEEDED`、`FAILED`、`SKIPPED`、`CANCELLED` 没有出边，不再参与后续尝试。
 不这样会怎样：已结束的步骤被重新调度，会破坏并发上限和终态统计。
 
+每步内部保留 `next_attempt_at`（`int | None`），记录下一次重跑的到期时刻；该字段只出现在快照里，不进入任何事件 `payload`，重跑到期重新入队时清零。
+不这样会怎样：前端把内部调度时刻当作业务事件，重放时会出现与日志不一致的隐藏字段。
+
 只有处于 `PENDING` 的步骤才可能取得槽位并进入 `RUNNING`。
 不这样会怎样：步骤可能在依赖未判定时运行，或在取消后重新启动。
 
@@ -89,7 +92,7 @@
 `seq` 在一次运行内单调递增；SSE 的每条事件以 `id: <seq>` 标识；`Last-Event-ID` 从指定序号开始重放。
 不这样会怎样：断线重连会重复消费或漏掉事件，时间线出现空洞。
 
-事件类型只使用下列八种：`run_started`、`step_queued`、`step_started`、`step_retry_scheduled`、`step_succeeded`、`step_failed`、`step_skipped`、`run_finished`。
+事件类型只使用下列九种：`run_started`、`step_queued`、`step_started`、`step_retry_scheduled`、`step_succeeded`、`step_failed`、`step_skipped`、`step_cancelled`、`run_finished`。`step_queued` 在每次入队时写一条，`payload` 固定为 `{}`；`step_cancelled` 在取消时为每个从 `RUNNING` 中止或由 `PENDING` 转为 `CANCELLED` 的步骤写一条，`payload` 固定为 `{"reason": "run_cancelled"}`。
 不这样会怎样：新增隐含类型会让前端渲染逻辑出现未覆盖分支。
 
 `GET /api/runs/{id}/events` 返回 SSE 流，响应头包含 `Cache-Control: no-cache` 与 `X-Accel-Buffering: no`；`GET /api/runs/{id}` 返回快照供刷新与重连兜底；客户端断开不影响运行继续。
@@ -111,8 +114,14 @@
 - `missing_dependency`：`depends_on` 引用不存在的步骤。
 不这样会怎样：依赖判定拿到空引用，步骤可能在源步骤缺席时启动。
 
-- `cycle_detected`：依赖图中存在环，错误中输出具体路径。
-不这样会怎样：只报「有环」会让调用方无法定位需要修改的边。
-
 - `unknown_tool`：`tool` 不是允许取值；模型字段仍为 `str`，由校验模块产出结构化错误。
 不这样会怎样：若用模型层的字面量约束替代，错误形态不统一，无法与其他校验错误一起呈现。
+
+- `invalid_deps_policy`：`deps_policy` 不匹配 `all`、`any` 或 `quorum:k` 形式。
+不这样会怎样：无法识别的策略被当成默认规则，依赖判定结果与输入意图不一致。
+
+- `invalid_quorum`：`quorum:k` 的 k 不在 `1..len(depends_on)` 内。
+不这样会怎样：空集合或越界门槛会让步骤永远无法启动或无条件启动。
+
+- `cycle_detected`：依赖图中存在环，错误中输出具体路径，`step_id` 取路径首节点。
+不这样会怎样：只报「有环」会让调用方无法定位需要修改的边。
