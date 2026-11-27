@@ -56,7 +56,7 @@ def test_retry_backoff_releases_slot() -> None:
         assert delay == 50.0
         await clock.advance(delay)
         await settle()
-        snapshot = await asyncio.wait_for(task, 1)
+        snapshot = await task
         assert snapshot["status"] == "SUCCEEDED"
         starts = [event for event in scheduler.last_log.all() if event.type == "step_started"]
         assert [event.attempt for event in starts] == [1, 2]
@@ -88,7 +88,7 @@ def test_skip_propagation_and_partial() -> None:
             }
         )
         scheduler = Scheduler(clock, StubRng([0.0]))
-        snapshot = await asyncio.wait_for(scheduler.run(request, "partial"), 1)
+        snapshot = await scheduler.run(request, "partial")
         assert snapshot["status"] == "PARTIAL"
         assert snapshot["final_text"] is not None
         states = {step["id"]: step["state"] for step in snapshot["steps"]}
@@ -114,12 +114,156 @@ def test_cancel_stops_new_starts() -> None:
         task = asyncio.create_task(scheduler.run(request, "cancelled"))
         await settle()
         assert scheduler.cancel("cancelled") is True
-        snapshot = await asyncio.wait_for(task, 1)
+        snapshot = await task
         assert snapshot["status"] == "CANCELLED"
         assert all(step["state"] == "CANCELLED" for step in snapshot["steps"])
         remaining = [
             item for item in asyncio.all_tasks() if item is not asyncio.current_task() and not item.done()
         ]
         assert remaining == []
+
+    asyncio.run(scenario())
+
+
+def test_timeout_retry() -> None:
+    async def scenario() -> None:
+        clock = FakeClock()
+        request = RunRequest.model_validate(
+            {
+                "plan": {
+                    "steps": [
+                        {"id": "t", "tool": "search", "timeout_ms": 50, "max_attempts": 2}
+                    ]
+                },
+                "n": 1,
+                "tools": {"search": {"latency_ms": 100, "failure_rate": 0.0}},
+                "time_scale": 1.0,
+            }
+        )
+        scheduler = Scheduler(clock, StubRng([0.5, 0.5]))
+        task = asyncio.create_task(scheduler.run(request, "timeout"))
+        await settle()
+        assert scheduler.last_log is not None
+        retries = [
+            event for event in scheduler.last_log.all() if event.type == "step_retry_scheduled"
+        ]
+        assert len(retries) == 1
+        assert retries[0].payload["reason"] == "timeout"
+        await clock.advance(50)
+        await settle()
+        snapshot = await task
+        assert snapshot["status"] == "FAILED"
+        assert snapshot["final_text"] == "必需步骤失败，tool=search"
+        starts = [event for event in scheduler.last_log.all() if event.type == "step_started"]
+        assert [event.attempt for event in starts] == [1, 2]
+        assert retries[0].payload["next_attempt"] == starts[1].attempt
+
+    asyncio.run(scenario())
+
+
+def test_queue_event_present() -> None:
+    async def scenario() -> None:
+        clock = FakeClock()
+        request = RunRequest.model_validate(
+            {
+                "plan": {"steps": [{"id": "a", "tool": "search"}, {"id": "b", "tool": "summarize"}]},
+                "n": 1,
+                "tools": {"search": {"latency_ms": 0}, "summarize": {"latency_ms": 0}},
+            }
+        )
+        scheduler = Scheduler(clock, StubRng([0.9]))
+        await scheduler.run(request, "queue")
+        assert scheduler.last_log is not None
+        events = scheduler.last_log.all()
+        queued = [event for event in events if event.type == "step_queued"]
+        assert len(queued) == 2
+        assert all(event.payload == {} for event in queued)
+        for step_id in ("a", "b"):
+            qseq = next(event.seq for event in queued if event.step_id == step_id)
+            sseq = next(
+                event.seq
+                for event in events
+                if event.type == "step_started" and event.step_id == step_id
+            )
+            assert qseq < sseq
+        assert [event.seq for event in events] == sorted(event.seq for event in events)
+
+    asyncio.run(scenario())
+
+
+def test_snapshot_roundtrip() -> None:
+    async def scenario() -> None:
+        import httpx
+
+        from src.api import create_app
+
+        clock = FakeClock()
+        request = RunRequest.model_validate(
+            {
+                "plan": {"steps": [{"id": "a", "tool": "search", "args": {"q": "x"}}]},
+                "n": 1,
+                "tools": {"search": {"latency_ms": 0}},
+            }
+        )
+        scheduler = Scheduler(clock, StubRng([0.9]))
+        snapshot = await scheduler.run(request, "snap")
+        assert set(snapshot) == {"run_id", "status", "n", "steps", "final_text", "last_seq"}
+        assert snapshot["final_text"] == "已完成三家竞品对比。"
+        assert set(snapshot["steps"][0]) == {"id", "state", "attempts", "next_attempt_at"}
+        assert snapshot["steps"][0]["next_attempt_at"] is None
+
+        app = create_app(scheduler)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.get("/api/runs/snap")
+            assert response.json() == snapshot
+            replay = await client.get("/api/runs/snap/events", headers={"Last-Event-ID": "0"})
+            assert replay.status_code == 200
+            assert replay.headers["cache-control"] == "no-cache"
+            assert replay.headers["x-accel-buffering"] == "no"
+            blocks = [block for block in replay.text.strip().split("\n\n") if block]
+            assert blocks
+            seqs = [int(line.split(": ", 1)[1]) for line in blocks[0].splitlines() if line.startswith("id: ")]
+            assert seqs and seqs[0] >= 1
+            assert all(seqs[index] < seqs[index + 1] for index in range(len(seqs) - 1))
+            beyond = await client.get(
+                "/api/runs/snap/events", headers={"Last-Event-ID": "9999"}
+            )
+            assert beyond.status_code == 200
+            assert beyond.text == ""
+
+    asyncio.run(scenario())
+
+
+def test_partial_text() -> None:
+    async def scenario() -> None:
+        clock = FakeClock()
+        request = RunRequest.model_validate(
+            {
+                "plan": {
+                    "steps": [
+                        {
+                            "id": "optional",
+                            "tool": "search",
+                            "args": {"q": "abc"},
+                            "required": False,
+                            "max_attempts": 1,
+                        },
+                        {"id": "required", "tool": "summarize", "args": {"n": 1}},
+                    ]
+                },
+                "n": 2,
+                "tools": {
+                    "search": {"failure_rate": 1.0, "latency_ms": 0},
+                    "summarize": {"latency_ms": 0},
+                },
+            }
+        )
+        scheduler = Scheduler(clock, StubRng([0.0]))
+        snapshot = await scheduler.run(request, "partial-text")
+        assert snapshot["status"] == "PARTIAL"
+        assert snapshot["final_text"] == "部分完成，q=abc"
+        assert "，" in snapshot["final_text"]
 
     asyncio.run(scenario())

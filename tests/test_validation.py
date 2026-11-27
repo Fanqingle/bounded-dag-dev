@@ -16,6 +16,7 @@ def test_validation_error_order_and_codes() -> None:
                 {"id": "a", "tool": "search", "depends_on": ["a"]},
                 {"id": "a", "tool": "search"},
                 {"id": "b", "tool": "nope", "depends_on": ["ghost"], "deps_policy": "quorum:2"},
+                {"id": "f", "tool": "search", "deps_policy": "sometimes"},
                 {"id": "d", "tool": "search", "depends_on": ["e"]},
                 {"id": "e", "tool": "search", "depends_on": ["d"]},
             ]
@@ -28,9 +29,11 @@ def test_validation_error_order_and_codes() -> None:
         "missing_dependency",
         "unknown_tool",
         "invalid_quorum",
+        "invalid_deps_policy",
         "cycle_detected",
     ]
     assert errors[-1]["path"] == ["d", "e", "d"]
+    assert errors[-1]["step_id"] == "d"
 
 
 def test_cycle_path_is_canonical() -> None:

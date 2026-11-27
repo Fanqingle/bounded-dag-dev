@@ -15,17 +15,20 @@ class FakeClock:
     """Virtual clock that advances only when a test asks it to."""
 
     def __init__(self) -> None:
-        self.now = 0.0
+        self._now = 0.0
         self._queue: list[tuple[float, int, asyncio.Event]] = []
         self._counter = 0
 
+    def now(self) -> float:
+        return self._now / 1000.0
+
     def now_ms(self) -> float:
-        return self.now
+        return self._now
 
     async def sleep(self, ms: float) -> None:
         if ms <= 0:
             return
-        entry = (self.now + ms, self._counter, asyncio.Event())
+        entry = (self._now + ms, self._counter, asyncio.Event())
         self._counter += 1
         heapq.heappush(self._queue, entry)
         try:
@@ -36,13 +39,13 @@ class FakeClock:
             raise
 
     async def advance(self, ms: float) -> None:
-        target = self.now + ms
+        target = self._now + ms
         while self._queue and self._queue[0][0] <= target:
             moment, _, event = heapq.heappop(self._queue)
-            self.now = moment
+            self._now = moment
             event.set()
             await asyncio.sleep(0)
-        self.now = target
+        self._now = target
         await asyncio.sleep(0)
 
 
