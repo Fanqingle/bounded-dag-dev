@@ -16,10 +16,11 @@
 
 ## 快速开始
 
-以下为目标命令，实现完成后可用；当前仓库尚无代码，执行不会成功。
+前置条件：Python 3.11+ 与 Node.js 20+（含 npm）。
 
 ```bash
-python run.py   # 构建前端，同时提供 API 与静态页面
+pip install -r requirements.txt
+python run.py   # 自动安装前端依赖并构建，同时提供 API 与静态页面
 pytest -q       # 运行确定性测试
 ```
 
