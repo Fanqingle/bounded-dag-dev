@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 
-from conftest import FakeClock, StubRng, settle
+from conftest import BarrierClock, DeterministicRng, FakeClock, GatedClock, StubRng, settle
 from src.models import RunRequest
 from src.scheduler import Scheduler
 
@@ -17,7 +17,7 @@ def test_concurrency_bound(n: int) -> None:
         clock = FakeClock()
         request = RunRequest.model_validate(
             {
-                "plan": {"steps": [{"id": f"s{i}", "tool": "search"} for i in range(4)]},
+                "plan": {"steps": [{"id": f"s{i}", "tool": "search"} for i in range(n * 4)]},
                 "n": n,
                 "tools": {"search": {"latency_ms": 0}},
             }
@@ -26,7 +26,21 @@ def test_concurrency_bound(n: int) -> None:
         snapshot = await scheduler.run(request, "conc")
         assert snapshot["status"] == "SUCCEEDED"
         assert scheduler.last_probe is not None
-        assert scheduler.last_probe.peak == n
+        assert scheduler.last_probe.peak <= n
+
+        barrier = BarrierClock(parties=n)
+        brequest = RunRequest.model_validate(
+            {
+                "plan": {"steps": [{"id": f"b{i}", "tool": "search"} for i in range(n * 4)]},
+                "n": n,
+                "tools": {"search": {"latency_ms": 10}},
+            }
+        )
+        bscheduler = Scheduler(barrier, StubRng([0.9]))
+        bsnapshot = await bscheduler.run(brequest, "barrier")
+        assert bsnapshot["status"] == "SUCCEEDED"
+        assert bscheduler.last_probe is not None
+        assert bscheduler.last_probe.peak == n
 
     asyncio.run(scenario())
 
@@ -46,7 +60,9 @@ def test_retry_backoff_releases_slot() -> None:
                 "time_scale": 1.0,
             }
         )
-        scheduler = Scheduler(clock, StubRng([0.1, 0.5, 0.9]))
+        rng = DeterministicRng([0.1, 0.5, 0.9])
+        assert rng.randint(0, 100) == 50
+        scheduler = Scheduler(clock, rng)
         task = asyncio.create_task(scheduler.run(request, "retry"))
         await settle()
         assert scheduler.last_log is not None
@@ -96,27 +112,42 @@ def test_skip_propagation_and_partial() -> None:
         assert states["child"] == "SKIPPED"
         assert states["grandchild"] == "SKIPPED"
         assert states["required"] == "SUCCEEDED"
+        assert scheduler.last_log is not None
+        by_type = {}
+        for event in scheduler.last_log.all():
+            by_type.setdefault((event.type, event.step_id), event.seq)
+        assert by_type[("step_failed", "optional")] < by_type[("step_skipped", "child")]
+        assert by_type[("step_skipped", "child")] < by_type[("step_skipped", "grandchild")]
 
     asyncio.run(scenario())
 
 
 def test_cancel_stops_new_starts() -> None:
     async def scenario() -> None:
-        clock = FakeClock()
+        clock = GatedClock()
         request = RunRequest.model_validate(
             {
                 "plan": {"steps": [{"id": f"s{i}", "tool": "search"} for i in range(4)]},
-                "n": 1,
+                "n": 2,
                 "tools": {"search": {"latency_ms": 100}},
             }
         )
         scheduler = Scheduler(clock, StubRng([0.9]))
         task = asyncio.create_task(scheduler.run(request, "cancelled"))
-        await settle()
+        for _ in range(50):
+            await settle(1)
+            assert scheduler.last_log is not None
+            started = [event for event in scheduler.last_log.all() if event.type == "step_started"]
+            if len(started) >= 2:
+                break
+        assert len(started) == 2
         assert scheduler.cancel("cancelled") is True
+        clock.release()
         snapshot = await task
         assert snapshot["status"] == "CANCELLED"
         assert all(step["state"] == "CANCELLED" for step in snapshot["steps"])
+        cancelled = [event for event in scheduler.last_log.all() if event.type == "step_cancelled"]
+        assert len(cancelled) == 4
         remaining = [
             item for item in asyncio.all_tasks() if item is not asyncio.current_task() and not item.done()
         ]
