@@ -15,10 +15,23 @@ const plan = document.querySelector<HTMLTextAreaElement>("#plan")!;
 const errors = document.querySelector<HTMLDivElement>("#errors")!;
 const nInput = document.querySelector<HTMLInputElement>("#n")!;
 const nValue = document.querySelector<HTMLSpanElement>("#n-value")!;
-const latencyInput = document.querySelector<HTMLInputElement>("#search-latency")!;
-const latencyValue = document.querySelector<HTMLSpanElement>("#search-latency-value")!;
-const failureInput = document.querySelector<HTMLInputElement>("#search-failure")!;
-const failureValue = document.querySelector<HTMLSpanElement>("#search-failure-value")!;
+interface ToolControl {
+  tool: string;
+  latency: HTMLInputElement;
+  latencyValue: HTMLSpanElement;
+  failure: HTMLInputElement;
+  failureValue: HTMLSpanElement;
+}
+
+const toolControls: ToolControl[] = ["search", "summarize", "generate_image"].map(
+  (tool) => ({
+    tool,
+    latency: byId<HTMLInputElement>(`#${tool}-latency`),
+    latencyValue: byId<HTMLSpanElement>(`#${tool}-latency-value`),
+    failure: byId<HTMLInputElement>(`#${tool}-failure`),
+    failureValue: byId<HTMLSpanElement>(`#${tool}-failure-value`),
+  }),
+);
 const chart = document.querySelector<HTMLCanvasElement>("#chart")!;
 const timeline = document.querySelector<HTMLDivElement>("#timeline")!;
 const eventBody = document.querySelector<HTMLTableSectionElement>("#events")!;
@@ -40,13 +53,17 @@ function setError(message: string): void {
 
 function updateLabels(): void {
   nValue.textContent = nInput.value;
-  latencyValue.textContent = latencyInput.value;
-  failureValue.textContent = `${failureInput.value}%`;
+  for (const control of toolControls) {
+    control.latencyValue.textContent = control.latency.value;
+    control.failureValue.textContent = `${control.failure.value}%`;
+  }
 }
 
 nInput.addEventListener("input", updateLabels);
-latencyInput.addEventListener("input", updateLabels);
-failureInput.addEventListener("input", updateLabels);
+for (const control of toolControls) {
+  control.latency.addEventListener("input", updateLabels);
+  control.failure.addEventListener("input", updateLabels);
+}
 updateLabels();
 
 byId<HTMLButtonElement>("#load").addEventListener("click", async () => {
@@ -60,10 +77,12 @@ function buildRequest(): unknown {
   const request = JSON.parse(plan.value);
   request.n = Number(nInput.value);
   request.tools = request.tools ?? {};
-  request.tools.search = {
-    latency_ms: Number(latencyInput.value),
-    failure_rate: Number(failureInput.value) / 100,
-  };
+  for (const control of toolControls) {
+    request.tools[control.tool] = {
+      latency_ms: Number(control.latency.value),
+      failure_rate: Number(control.failure.value) / 100,
+    };
+  }
   request.time_scale = 1.0;
   return request;
 }

@@ -15,6 +15,7 @@
       .errors { color: #b91c1c; font-size: 12px; min-height: 36px; white-space: pre-wrap; }
       canvas { width: 100%; height: 180px; border: 1px solid #e5e7eb; }
       #timeline { min-height: 160px; }
+      .tool-config h3 { font-size: 13px; margin: 10px 0 2px; padding-top: 6px; border-top: 1px solid #e5e7eb; }
       .row { display: grid; grid-template-columns: 90px 1fr; align-items: center; margin: 3px 0; font-size: 12px; }
       .track { position: relative; height: 18px; background: #f3f4f6; border-radius: 3px; }
       .seg { position: absolute; top: 0; height: 18px; opacity: 0.85; }
@@ -37,10 +38,27 @@
         <button id="load">Load example</button>
         <label>Concurrency N <span id="n-value">2</span></label>
         <input id="n" type="range" min="1" max="8" value="2" />
-        <label>Search latency <span id="search-latency-value">400</span> ms</label>
-        <input id="search-latency" type="range" min="0" max="1200" value="400" />
-        <label>Search failure rate <span id="search-failure-value">0%</span></label>
-        <input id="search-failure" type="range" min="0" max="100" value="0" />
+        <div class="tool-config">
+          <h3>search</h3>
+          <label>Latency <span id="search-latency-value">400</span> ms</label>
+          <input id="search-latency" type="range" min="0" max="1200" value="400" />
+          <label>Failure rate <span id="search-failure-value">0%</span></label>
+          <input id="search-failure" type="range" min="0" max="100" value="0" />
+        </div>
+        <div class="tool-config">
+          <h3>summarize</h3>
+          <label>Latency <span id="summarize-latency-value">300</span> ms</label>
+          <input id="summarize-latency" type="range" min="0" max="1200" value="300" />
+          <label>Failure rate <span id="summarize-failure-value">0%</span></label>
+          <input id="summarize-failure" type="range" min="0" max="100" value="0" />
+        </div>
+        <div class="tool-config">
+          <h3>generate_image</h3>
+          <label>Latency <span id="generate_image-latency-value">900</span> ms</label>
+          <input id="generate_image-latency" type="range" min="0" max="1200" value="900" />
+          <label>Failure rate <span id="generate_image-failure-value">0%</span></label>
+          <input id="generate_image-failure" type="range" min="0" max="100" value="0" />
+        </div>
         <button id="run">Execute</button>
         <button id="cancel">Cancel</button>
         <div id="errors" class="errors"></div>
