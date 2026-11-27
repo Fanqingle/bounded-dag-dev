@@ -25,3 +25,9 @@ Trace 另含 `message`、`reasoning`、`file-history-snapshot`、`session-meta`�
 ## 无法完整导出的部分
 
 IDE 面板中的人工点击、右侧预览面板的渲染状态、平台外部的推送动作没有进入会话 JSONL；这些动作以仓库提交和命令输出为准，不补造 trace 记录。
+
+## 用量热力图
+
+数据源为本机 `~/.workbuddy/workbuddy.db`，由 `ai-logs/usage-heatmap/generate_heatmap.py` 以只读方式查询 `sessions.created_at`。脚本把毫秒时间戳按本地时区转为日期，按日聚合会话数，并按周排列成日历热力图，输出到 `ai-logs/usage-heatmap/usage-heatmap.png`。
+
+当前数据覆盖 2026-06-06 至 2026-11-27，共 951 条会话记录、106 个有数据日期。每日口径为 `sessions.created_at` 落在当日本地日期范围内的会话条数；空白格表示该日没有会话记录。图片为 802×355 像素，标题、月份缩写、日期数字、图例与来源脚注均已生成并目视检查。
